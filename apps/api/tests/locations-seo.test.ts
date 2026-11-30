@@ -45,6 +45,9 @@ describe('buy and rent page copy', () => {
         'rent/jaipur',
         'buy/jaipur/vaishali-nagar',
         'rent/jaipur/vaishali-nagar',
+        // The test seed has Malviya Nagar with no copy, so it is filled too.
+        'buy/jaipur/malviya-nagar',
+        'rent/jaipur/malviya-nagar',
       ].sort(),
     );
 
