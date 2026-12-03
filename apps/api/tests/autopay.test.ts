@@ -78,6 +78,10 @@ const subEvent = (event: string, subId: string) => ({
 
 /** An agent who opened the auto-renew checkout for a ₹999 / 30 day plan. */
 async function startAutopay(subId = 'sub_1') {
+  // These tests are about the plain auto-renew; plan-offer.test.ts covers the offer.
+  await boss.patch('/api/v1/admin/settings', {
+    planOffer: { enabled: false, price: 1, months: 1 },
+  });
   await boss.post('/api/v1/admin/plans', {
     name: 'Premium',
     price: 999,

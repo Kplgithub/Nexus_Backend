@@ -3,6 +3,8 @@ import { Types, type FilterQuery } from 'mongoose';
 import type { z } from 'zod';
 import {
   AUTOPAY_GRACE_DAYS,
+  PLAN_OFFER_MAX_PLAN_DAYS,
+  type MyPlanOffer,
   DEFAULT_PLAN,
   FEATURE_ADDONS,
   FREE_LEADS_PER_MONTH,
@@ -56,6 +58,7 @@ type PlanLean = {
   partnerBadge?: boolean | null;
   autoRefreshDays?: number | null;
   recommended?: boolean | null;
+  offerOn?: boolean | null;
   roles: string[];
   active: boolean;
   sortOrder?: number | null;
@@ -76,6 +79,7 @@ const toPlan = (p: PlanLean): PlanDto => ({
   partnerBadge: p.partnerBadge ?? false,
   autoRefreshDays: p.autoRefreshDays ?? 0,
   recommended: p.recommended ?? false,
+  offerOn: p.offerOn ?? true,
   roles: p.roles as UserRole[],
   active: p.active,
   sortOrder: p.sortOrder ?? 0,
@@ -483,7 +487,7 @@ async function markPaid(
   if (payment.kind === 'featured') return markFeaturedPaid(payment, extra);
   const { startsAt, endsAt } = await periodFor(
     payment.user as Types.ObjectId,
-    payment.planSnapshot!.durationDays!,
+    payment.periodDays ?? payment.planSnapshot!.durationDays!,
     extra.startFrom,
   );
   payment.status = 'paid';
@@ -513,6 +517,11 @@ async function markPaid(
         `Hi ${user.name},`,
         `We received ₹${payment.amount.toLocaleString('en-IN')} for the ${payment.planSnapshot!.name} plan.`,
         `It is active until ${endsAt.toLocaleDateString('en-IN', { dateStyle: 'long', timeZone: 'Asia/Kolkata' })}.`,
+        ...(payment.periodDays && payment.subscriptionId
+          ? [
+              `This was your first month offer. After that, auto-renew takes ₹${(await Autopay.findOne({ subscriptionId: payment.subscriptionId }).select('amount').lean())?.amount?.toLocaleString('en-IN') ?? ''} each month. You can turn auto-renew off any time from Plan & usage.`,
+            ]
+          : []),
       ],
       { label: 'Open your dashboard', url: `${env.PUBLIC_SITE_URL}/dashboard` },
     );
@@ -1232,6 +1241,9 @@ type AutopayLean = {
   methodLabel?: string | null;
   nextChargeAt?: Date | null;
   graceFrom?: Date | null;
+  offerPrice?: number | null;
+  offerDays?: number | null;
+  offerPaidAt?: Date | null;
   createdAt: Date;
 };
 
@@ -1244,6 +1256,7 @@ const toAutopay = (a: AutopayLean): NonNullable<MyAutopay> => ({
   method: a.method ?? null,
   methodLabel: a.methodLabel ?? null,
   nextChargeAt: iso(a.nextChargeAt),
+  offerPrice: a.offerPrice ?? null,
   createdAt: a.createdAt.toISOString(),
 });
 
@@ -1294,8 +1307,50 @@ async function ensureRazorpayPlan(
 }
 
 /**
+ * The first-month offer this user can still take: only for someone who never had a
+ * paid plan and never started an auto-renew on the offer. Null when admin turned it off.
+ */
+export async function planOfferFor(userId: string | Types.ObjectId): Promise<MyPlanOffer> {
+  const { planOffer } = await getSettings();
+  if (!planOffer.enabled) return null;
+  const [paidBefore, offerUsed] = await Promise.all([
+    Payment.exists({
+      ...PLAN_ONLY,
+      user: userId,
+      status: { $in: ['paid', 'refunded'] },
+      amount: { $gt: 0 },
+    }),
+    // A checkout that was opened and closed (still "created") does not use it up.
+    Autopay.exists({ user: userId, offerPrice: { $ne: null }, status: { $ne: 'created' } }),
+  ]);
+  if (paidBefore || offerUsed) return null;
+  return { price: planOffer.price, months: planOffer.months };
+}
+
+/**
+ * The offer for this plan: when admin left the plan's offer switch on, monthly plans
+ * only, and only when it is cheaper than the plan.
+ */
+function offerForPlan(
+  offer: MyPlanOffer,
+  plan: { price: number; durationDays: number; offerOn?: boolean | null },
+) {
+  if (
+    !offer ||
+    plan.offerOn === false ||
+    plan.durationDays > PLAN_OFFER_MAX_PLAN_DAYS ||
+    offer.price >= plan.price
+  )
+    return null;
+  return { price: offer.price, days: offer.months * plan.durationDays, planPrice: plan.price };
+}
+
+/**
  * Starts a plan with auto-renew. Razorpay checkout opens on a subscription: a card
  * becomes a saved mandate, UPI becomes UPI Autopay. The first period is paid at once.
+ * With the first-month offer the subscription starts after the offer days and the
+ * offer price is taken as an upfront amount with the mandate, so checkout charges only
+ * the offer price and Razorpay debits the full plan price from then on.
  */
 export async function createAutopayCheckout(
   userId: string,
@@ -1314,6 +1369,7 @@ export async function createAutopayCheckout(
   if (await Autopay.exists({ user: user._id, status: { $in: LIVE_AUTOPAY } }))
     throw badRequest('Auto-renew is already on. Turn it off first to change the plan.');
 
+  const offer = offerForPlan(await planOfferFor(user._id), plan);
   const customerId = await ensureCustomer(user);
   const rzpPlanId = await ensureRazorpayPlan(plan);
   const sub = await rzp<{ id: string }>('/subscriptions', {
@@ -1322,7 +1378,25 @@ export async function createAutopayCheckout(
     total_count: autopayCycles(plan.durationDays),
     quantity: 1,
     customer_notify: 1,
-    notes: { userId: String(user._id), planId: String(plan._id) },
+    ...(offer
+      ? {
+          start_at: Math.floor((Date.now() + offer.days * DAY) / 1000),
+          addons: [
+            {
+              item: {
+                name: `${plan.name} first ${offer.days} days offer`.slice(0, 60),
+                amount: offer.price * 100,
+                currency: 'INR',
+              },
+            },
+          ],
+        }
+      : {}),
+    notes: {
+      userId: String(user._id),
+      planId: String(plan._id),
+      ...(offer ? { offer: `${offer.price} for ${offer.days} days` } : {}),
+    },
   });
   await Autopay.create({
     user: user._id,
@@ -1330,15 +1404,18 @@ export async function createAutopayCheckout(
     planSnapshot: snapshotOf(plan),
     amount: plan.price,
     subscriptionId: sub.id,
+    offerPrice: offer?.price ?? null,
+    offerDays: offer?.days ?? null,
   });
   return {
     subscriptionId: sub.id,
     keyId: env.RAZORPAY_KEY_ID!,
-    amount: plan.price * 100,
+    amount: (offer?.price ?? plan.price) * 100,
     currency: 'INR',
     planName: plan.name,
     prefill: { name: user.name, email: user.email, contact: user.phone },
     customerId,
+    offer,
   };
 }
 
@@ -1368,6 +1445,7 @@ type RzpPaymentEntity = {
   vpa?: string | null;
   upi?: { vpa?: string | null } | null;
   card?: { network?: string | null; last4?: string | null } | null;
+  invoice_id?: string | null;
 };
 type RzpSubscriptionEntity = {
   id?: string;
@@ -1424,13 +1502,20 @@ async function settleAutopayCharge(
 ): Promise<WebhookResult> {
   if (!pay.id) return 'ignored_event';
   if (pay.status && pay.status !== 'captured') return 'not_captured';
-  if (pay.amount !== Math.round(a.amount * 100) || (pay.currency && pay.currency !== 'INR')) {
+  // The first-month offer payment (taken with the mandate). Once booked, only the same
+  // Razorpay payment counts as it again (browser and webhook both report it).
+  const offerCharge =
+    a.offerPrice != null &&
+    pay.amount === Math.round(a.offerPrice * 100) &&
+    (!a.offerPaidAt || Boolean(await Payment.exists({ paymentId: pay.id })));
+  const expected = offerCharge ? a.offerPrice! : a.amount;
+  if (pay.amount !== Math.round(expected * 100) || (pay.currency && pay.currency !== 'INR')) {
     logger.error(
       {
         subscriptionId: a.subscriptionId,
         paymentId: pay.id,
         paise: pay.amount,
-        expected: a.amount * 100,
+        expected: expected * 100,
       },
       'Razorpay auto-renew amount does not match',
     );
@@ -1441,11 +1526,12 @@ async function settleAutopayCharge(
     kind: 'plan',
     plan: a.plan,
     planSnapshot: a.planSnapshot,
-    amount: a.amount,
+    amount: expected,
     method: 'online',
     orderId: pay.order_id ?? null,
     subscriptionId: a.subscriptionId,
     paymentId: pay.id,
+    ...(offerCharge ? { periodDays: a.offerDays ?? null, note: 'First month offer' } : {}),
   };
   let row = await Payment.findOne({ paymentId: pay.id }).select('_id status').lean();
   if (!row) {
@@ -1462,10 +1548,15 @@ async function settleAutopayCharge(
       if (!row) throw err;
     }
   }
-  const done = await settleOnline(row._id as Types.ObjectId, pay.id, a.graceFrom ?? null);
+  const done = await settleOnline(
+    row._id as Types.ObjectId,
+    pay.id,
+    offerCharge ? null : (a.graceFrom ?? null),
+  );
   const how = methodOf(pay);
   await setAutopayStatus(a, 'active', {
     ...(how ?? {}),
+    ...(offerCharge && !a.offerPaidAt ? { offerPaidAt: new Date() } : {}),
     graceFrom: null,
     ...(sub?.charge_at || sub?.current_end
       ? { nextChargeAt: fromUnix(sub.charge_at ?? sub.current_end) }
@@ -1613,6 +1704,24 @@ async function handleSubscriptionEvent(kind: string, body: RzpEvent): Promise<We
   return status === 'cancelled' || status === 'completed' ? 'already_done' : 'paid';
 }
 
+/**
+ * The first-month offer is charged with the mandate, before the subscription starts,
+ * so Razorpay sends no subscription.charged for it: payment.captured (through the
+ * subscription's invoice) books it when the visitor closed the tab. Null: not an offer.
+ */
+async function settleOfferPayment(pay: RzpPaymentEntity): Promise<WebhookResult | null> {
+  if (!pay.amount || !pay.invoice_id) return null;
+  const waiting = await Autopay.exists({ offerPrice: pay.amount / 100, offerPaidAt: null });
+  if (!waiting && !(await Payment.exists({ paymentId: pay.id }))) return null;
+  const inv = await rzp<{ subscription_id?: string | null }>(
+    `/invoices/${encodeURIComponent(pay.invoice_id)}`,
+  ).catch(() => null);
+  if (!inv?.subscription_id) return null;
+  const a = await Autopay.findOne({ subscriptionId: inv.subscription_id }).lean<AutopayLean>();
+  if (!a?.offerPrice || pay.amount !== Math.round(a.offerPrice * 100)) return null;
+  return settleAutopayCharge(a, pay);
+}
+
 /* ---------------- Razorpay webhook ---------------- */
 
 /** Razorpay signs the exact request body with the webhook secret (HMAC-SHA256, hex). */
@@ -1663,6 +1772,10 @@ export async function handleRazorpayEvent(body: RzpEvent): Promise<WebhookResult
   if (kind !== 'payment.captured' && kind !== 'order.paid') return 'ignored_event';
   const pay = body.payload?.payment?.entity;
   const order = body.payload?.order?.entity;
+  if (kind === 'payment.captured' && pay?.id && pay.invoice_id) {
+    const offer = await settleOfferPayment(pay);
+    if (offer) return offer;
+  }
   const orderId = pay?.order_id ?? order?.id;
   if (!orderId || !pay?.id) return 'ignored_event';
   if (pay.status && pay.status !== 'captured') return 'not_captured';

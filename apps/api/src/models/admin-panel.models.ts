@@ -65,6 +65,8 @@ const planSchema = new Schema(
     autoRefreshDays: { type: Number, default: 0 },
     /** "Most chosen" in the plans popup. */
     recommended: { type: Boolean, default: false },
+    /** The first month offer applies to this plan. */
+    offerOn: { type: Boolean, default: true },
     roles: { type: [String], enum: USER_ROLES, default: [] },
     active: { type: Boolean, default: true },
     sortOrder: { type: Number, default: 0 },
@@ -123,6 +125,8 @@ const paymentSchema = new Schema(
     reminderSentAt: { type: Date, default: null },
     /** Razorpay subscription that charged this payment (auto-renew). */
     subscriptionId: { type: String, default: null },
+    /** Days this payment covers when not the plan length (the first-month offer). */
+    periodDays: { type: Number, default: null },
   },
   { timestamps: true },
 );
@@ -168,6 +172,11 @@ const autopaySchema = new Schema(
     nextChargeAt: { type: Date, default: null },
     /** When the plan was kept on after a failed debit, and the end it had before. */
     graceFrom: { type: Date, default: null },
+    /** First-month offer: price paid at sign-up and the days it covers (null: no offer). */
+    offerPrice: { type: Number, default: null },
+    offerDays: { type: Number, default: null },
+    /** When the offer payment was booked; later debits are the full plan price. */
+    offerPaidAt: { type: Date, default: null },
     cancelledAt: { type: Date, default: null },
     cancelledBy: { type: String, default: null },
   },

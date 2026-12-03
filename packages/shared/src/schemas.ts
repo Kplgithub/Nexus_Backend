@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  DEFAULT_PLAN_OFFER,
   DEFAULT_SITE_SECTIONS,
   SECTION_OFF_ACTIONS,
   SITE_SECTIONS,
@@ -998,6 +999,14 @@ export const siteSettingsSchema = z.object({
       days30: z.coerce.number().int().min(1).max(100000),
     })
     .default({ days7: 49, days30: 99 }),
+  /** First-month offer on monthly plans (needs auto-renew). */
+  planOffer: z
+    .object({
+      enabled: z.boolean(),
+      price: z.coerce.number().int().min(1).max(100000),
+      months: z.coerce.number().int().min(1).max(12),
+    })
+    .default({ ...DEFAULT_PLAN_OFFER }),
   /** Business details printed on payment invoices. With a GSTIN the invoice shows GST. */
   invoice: z
     .object({
@@ -1415,6 +1424,8 @@ const planFields = {
   autoRefreshDays: z.union(AUTO_REFRESH_DAYS.map((d) => z.literal(d))),
   /** Shown as "Most chosen" in the plans popup. Only one plan at a time. */
   recommended: z.boolean(),
+  /** First month offer (Plans & payments) applies to this plan. */
+  offerOn: z.boolean(),
   roles: z.array(z.enum(LISTING_ROLES)).min(1),
   active: z.boolean(),
   sortOrder: z.number().int().min(0).max(1000),
@@ -1431,6 +1442,7 @@ export const planSchema = z.object({
   partnerBadge: planFields.partnerBadge.default(false),
   autoRefreshDays: planFields.autoRefreshDays.default(0),
   recommended: planFields.recommended.default(false),
+  offerOn: planFields.offerOn.default(true),
   active: planFields.active.default(true),
   sortOrder: planFields.sortOrder.default(0),
 });

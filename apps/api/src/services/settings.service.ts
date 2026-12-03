@@ -1,5 +1,6 @@
 import {
   DEFAULT_FARMS,
+  DEFAULT_PLAN_OFFER,
   DEFAULT_HOME_LOAN,
   DEFAULT_SITE_SECTIONS,
   farmOn,
@@ -34,6 +35,7 @@ export const DEFAULT_SETTINGS: SiteSettings = {
   },
   allowInternationalEnquiries: false,
   featurePrices: { days7: 49, days30: 99 },
+  planOffer: { ...DEFAULT_PLAN_OFFER },
   invoice: { legalName: '', address: '', state: 'Rajasthan', sacCode: '' },
   enquiryNotificationEmail: undefined,
   homeLoan: { ...DEFAULT_HOME_LOAN, lenders: [] },
@@ -52,6 +54,7 @@ export async function getSettings(): Promise<SiteSettings> {
   merged.home = { ...DEFAULT_SETTINGS.home, ...(merged.home ?? {}) };
   merged.home.banners ??= [];
   merged.featurePrices = { ...DEFAULT_SETTINGS.featurePrices, ...(merged.featurePrices ?? {}) };
+  merged.planOffer = { ...DEFAULT_SETTINGS.planOffer, ...(merged.planOffer ?? {}) };
   merged.homeLoan = { ...DEFAULT_SETTINGS.homeLoan, ...(merged.homeLoan ?? {}) };
   merged.homeLoan.lenders ??= [];
   merged.homeLoan.ratesCheckedAt ??= null;
@@ -106,6 +109,7 @@ export async function updateSettings(patch: Partial<SiteSettings>): Promise<Site
     address: { ...current.address, ...(patch.address ?? {}) },
     social: patch.social ?? current.social,
     featurePrices: { ...current.featurePrices, ...(patch.featurePrices ?? {}) },
+    planOffer: { ...current.planOffer, ...(patch.planOffer ?? {}) },
     homeLoan: { ...current.homeLoan, ...(patch.homeLoan ?? {}) },
     farms: { ...current.farms, ...(patch.farms ?? {}) },
     invoice: { ...current.invoice, ...(patch.invoice ?? {}) },

@@ -289,6 +289,7 @@ meRouter.get('/plans', async (req, res) => {
     plans,
     subscription,
     autopay: await billing.myAutopay(req.user!.id),
+    offer: await billing.planOfferFor(req.user!.id),
     payments,
     usage,
     featureAddons: await billing.featureAddons(),
