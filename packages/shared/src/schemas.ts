@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import {
+  DEFAULT_PLAN_OFFER,
   DEFAULT_SITE_SECTIONS,
   SECTION_OFF_ACTIONS,
   SITE_SECTIONS,
@@ -998,6 +999,14 @@ export const siteSettingsSchema = z.object({
       days30: z.coerce.number().int().min(1).max(100000),
     })
     .default({ days7: 49, days30: 99 }),
+  /** First-month offer on monthly plans (needs auto-renew). */
+  planOffer: z
+    .object({
+      enabled: z.boolean(),
+      price: z.coerce.number().int().min(1).max(100000),
+      months: z.coerce.number().int().min(1).max(12),
+    })
+    .default({ ...DEFAULT_PLAN_OFFER }),
   /** Business details printed on payment invoices. With a GSTIN the invoice shows GST. */
   invoice: z
     .object({

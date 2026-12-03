@@ -733,6 +733,15 @@ export type AutopayStatus = (typeof AUTOPAY_STATUSES)[number];
 /** Days a plan stays on after an auto-renew debit fails, while Razorpay retries. */
 export const AUTOPAY_GRACE_DAYS = 3;
 
+/**
+ * First-month offer on monthly plans: a new subscriber pays `price` for the first
+ * `months` plan periods, then the full plan price is debited by auto-renew.
+ * Admin changes it in Plans & payments.
+ */
+export const DEFAULT_PLAN_OFFER = { enabled: true, price: 1, months: 1 } as const;
+/** The offer is only for plans this long or shorter (monthly plans). */
+export const PLAN_OFFER_MAX_PLAN_DAYS = 31;
+
 export const ALERT_EVENTS = [
   'lead',
   'listing',

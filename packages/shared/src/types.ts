@@ -365,6 +365,8 @@ export type SiteSettings = {
   allowInternationalEnquiries: boolean;
   /** Paid Featured prices in rupees (GST included), set by admin. */
   featurePrices: { days7: number; days30: number };
+  /** First-month offer: new subscribers pay `price` for `months` months, then the plan price. */
+  planOffer: { enabled: boolean; price: number; months: number };
   /** Admin only. Business details printed on payment invoices. */
   invoice: InvoiceSettings;
   /** Admin only. */
@@ -1018,7 +1020,12 @@ export type AutopayCheckout = {
   planName: string;
   prefill: { name: string; email: string; contact: string };
   customerId: string;
+  /** Set when the first-month offer applies: `amount` is the offer price, plan price later. */
+  offer: { price: number; days: number; planPrice: number } | null;
 };
+
+/** The first-month offer this user can still take (null when not eligible or off). */
+export type MyPlanOffer = { price: number; months: number } | null;
 
 /** The user's plan auto-renew, shown on Plan & usage. */
 export type MyAutopay = {
@@ -1032,6 +1039,8 @@ export type MyAutopay = {
   /** e.g. "Visa •••• 4242" or "name@okhdfc". */
   methodLabel: string | null;
   nextChargeAt: string | null;
+  /** First-month offer price paid at sign-up, if this auto-renew started with the offer. */
+  offerPrice: number | null;
   createdAt: string;
 } | null;
 
