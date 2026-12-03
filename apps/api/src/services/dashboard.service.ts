@@ -12,7 +12,7 @@ import { Enquiry, PropertyViewDay } from '../models/misc.models.js';
 import { indiaDay, indiaDayStart, lastIndiaDays } from '../lib/india-day.js';
 import { User } from '../models/user.model.js';
 import { listLeadsForOwner } from './enquiry.service.js';
-import { activeSubscription, listingLimitFor, usageFor } from './billing.service.js';
+import { planState } from './billing.service.js';
 
 export async function getDashboard(): Promise<DashboardStats> {
   const weekAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
@@ -103,17 +103,21 @@ export async function getDashboard(): Promise<DashboardStats> {
 
 export async function getUserDashboard(userId: string, role: UserRole): Promise<UserDashboard> {
   const uid = new Types.ObjectId(userId);
-  const [byStatus, leadsTotal, leadsUnseen, user, sent, recent] = await Promise.all([
-    Property.aggregate<{ _id: string; n: number }>([
-      { $match: { postedBy: uid } },
-      { $group: { _id: '$status', n: { $sum: 1 } } },
-    ]),
-    Enquiry.countDocuments({ listingOwner: uid, status: { $ne: 'spam' } }),
-    Enquiry.countDocuments({ listingOwner: uid, status: { $ne: 'spam' }, seenByOwner: false }),
-    User.findById(uid).select('saved').lean(),
-    Enquiry.countDocuments({ user: uid }),
-    listLeadsForOwner(userId, 1, 5),
-  ]);
+  // One batch: every count and the plan state run together (each is a database round trip).
+  const [byStatus, leadsTotal, leadsUnseen, user, sent, recent, plan, performance] =
+    await Promise.all([
+      Property.aggregate<{ _id: string; n: number }>([
+        { $match: { postedBy: uid } },
+        { $group: { _id: '$status', n: { $sum: 1 } } },
+      ]),
+      Enquiry.countDocuments({ listingOwner: uid, status: { $ne: 'spam' } }),
+      Enquiry.countDocuments({ listingOwner: uid, status: { $ne: 'spam' }, seenByOwner: false }),
+      User.findById(uid).select('saved').lean(),
+      Enquiry.countDocuments({ user: uid }),
+      listLeadsForOwner(userId, 1, 5),
+      planState(userId, role),
+      performanceFor(uid),
+    ]);
   const counts = Object.fromEntries(PROPERTY_STATUSES.map((s) => [s, 0])) as Record<
     PropertyStatus,
     number
@@ -128,11 +132,11 @@ export async function getUserDashboard(userId: string, role: UserRole): Promise<
     leads: { total: leadsTotal, unseen: leadsUnseen },
     saved: user?.saved?.length ?? 0,
     enquiriesSent: sent,
-    listingLimit: await listingLimitFor(userId, role),
+    listingLimit: plan.usage.listings.limit,
     recentLeads: recent.items,
-    subscription: await activeSubscription(userId),
-    usage: await usageFor(userId, role),
-    performance: await performanceFor(uid),
+    subscription: plan.subscription,
+    usage: plan.usage,
+    performance,
   };
 }
 
