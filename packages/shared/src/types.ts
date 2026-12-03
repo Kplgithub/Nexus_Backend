@@ -898,6 +898,8 @@ export type Plan = {
   /** 0 means off. */
   autoRefreshDays: number;
   recommended: boolean;
+  /** The first month offer applies to this plan (admin switch per plan). */
+  offerOn: boolean;
   roles: UserRole[];
   active: boolean;
   sortOrder: number;

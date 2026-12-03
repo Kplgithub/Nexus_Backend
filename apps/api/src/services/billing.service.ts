@@ -58,6 +58,7 @@ type PlanLean = {
   partnerBadge?: boolean | null;
   autoRefreshDays?: number | null;
   recommended?: boolean | null;
+  offerOn?: boolean | null;
   roles: string[];
   active: boolean;
   sortOrder?: number | null;
@@ -78,6 +79,7 @@ const toPlan = (p: PlanLean): PlanDto => ({
   partnerBadge: p.partnerBadge ?? false,
   autoRefreshDays: p.autoRefreshDays ?? 0,
   recommended: p.recommended ?? false,
+  offerOn: p.offerOn ?? true,
   roles: p.roles as UserRole[],
   active: p.active,
   sortOrder: p.sortOrder ?? 0,
@@ -1325,9 +1327,20 @@ export async function planOfferFor(userId: string | Types.ObjectId): Promise<MyP
   return { price: planOffer.price, months: planOffer.months };
 }
 
-/** The offer for this plan: monthly plans only, and only when it is cheaper than the plan. */
-function offerForPlan(offer: MyPlanOffer, plan: { price: number; durationDays: number }) {
-  if (!offer || plan.durationDays > PLAN_OFFER_MAX_PLAN_DAYS || offer.price >= plan.price)
+/**
+ * The offer for this plan: when admin left the plan's offer switch on, monthly plans
+ * only, and only when it is cheaper than the plan.
+ */
+function offerForPlan(
+  offer: MyPlanOffer,
+  plan: { price: number; durationDays: number; offerOn?: boolean | null },
+) {
+  if (
+    !offer ||
+    plan.offerOn === false ||
+    plan.durationDays > PLAN_OFFER_MAX_PLAN_DAYS ||
+    offer.price >= plan.price
+  )
     return null;
   return { price: offer.price, days: offer.months * plan.durationDays, planPrice: plan.price };
 }

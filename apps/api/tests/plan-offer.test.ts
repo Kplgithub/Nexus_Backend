@@ -287,4 +287,30 @@ describe('first-month offer (₹1 then the full plan price by auto-renew)', () =
     expect(once.status).toBe(200);
     expect(once.body.data.amount).toBe(59_900);
   });
+
+  it('admin can switch the offer off for one plan and keep it on others', async () => {
+    const plan = await makePlan();
+    const other = await makePlan(899);
+    expect(
+      (await boss.get('/api/v1/admin/plans')).body.data.every(
+        (p: { offerOn: boolean }) => p.offerOn,
+      ),
+    ).toBe(true);
+    const off = await boss.patch(`/api/v1/admin/plans/${plan._id}`, { offerOn: false });
+    expect(off.status).toBe(200);
+    expect(off.body.data.offerOn).toBe(false);
+    const user = await signUpUser(app, 'agent');
+    const plans = (await user.get('/api/v1/me/plans')).body.data.plans;
+    expect(plans.find((p: { price: number }) => p.price === 599).offerOn).toBe(false);
+    mockRazorpay({
+      '/customers': { id: 'cust_s' },
+      '/plans': { id: 'plan_rzp_s' },
+      '/subscriptions': { id: 'sub_s', status: 'created' },
+    });
+    const co = await user.post(`/api/v1/me/plans/${plan._id}/autopay`);
+    expect(co.body.data).toMatchObject({ amount: 59_900, offer: null });
+    await Autopay.deleteMany({});
+    const co2 = await user.post(`/api/v1/me/plans/${other._id}/autopay`);
+    expect(co2.body.data).toMatchObject({ amount: 100, offer: { price: 1, planPrice: 899 } });
+  });
 });

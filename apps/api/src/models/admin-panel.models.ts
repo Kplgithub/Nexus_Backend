@@ -65,6 +65,8 @@ const planSchema = new Schema(
     autoRefreshDays: { type: Number, default: 0 },
     /** "Most chosen" in the plans popup. */
     recommended: { type: Boolean, default: false },
+    /** The first month offer applies to this plan. */
+    offerOn: { type: Boolean, default: true },
     roles: { type: [String], enum: USER_ROLES, default: [] },
     active: { type: Boolean, default: true },
     sortOrder: { type: Number, default: 0 },
