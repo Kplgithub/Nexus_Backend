@@ -282,7 +282,11 @@ export const PropertyViewDay = model('PropertyViewDay', propertyViewDaySchema);
 const errorLogSchema = new Schema(
   {
     fingerprint: { type: String, required: true },
-    source: { type: String, enum: ['request', 'rejection', 'exception', 'job'], default: 'request' },
+    source: {
+      type: String,
+      enum: ['request', 'rejection', 'exception', 'job'],
+      default: 'request',
+    },
     status: { type: Number, default: 500 },
     message: { type: String, maxlength: 1000 },
     stack: { type: String, maxlength: 8000 },

@@ -28,17 +28,17 @@ async function main() {
   const sweep = () => {
     void withLock('sweep', 540, async () => {
       void expireFeatured().catch((err) => {
-          logger.warn({ err }, 'expire sweep');
-          void recordError(err, 'job');
-        });
+        logger.warn({ err }, 'expire sweep');
+        void recordError(err, 'job');
+      });
       void sendPlanReminders().catch((err) => {
-          logger.warn({ err }, 'plan reminders');
-          void recordError(err, 'job');
-        });
+        logger.warn({ err }, 'plan reminders');
+        void recordError(err, 'job');
+      });
       void syncPlanPerks().catch((err) => {
-          logger.warn({ err }, 'plan perks');
-          void recordError(err, 'job');
-        });
+        logger.warn({ err }, 'plan perks');
+        void recordError(err, 'job');
+      });
     });
   };
   sweep();

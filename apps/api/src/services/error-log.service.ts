@@ -68,7 +68,12 @@ export async function listErrors(q: {
   return {
     items,
     open,
-    meta: { page: q.page, limit: q.limit, total, totalPages: Math.max(1, Math.ceil(total / q.limit)) },
+    meta: {
+      page: q.page,
+      limit: q.limit,
+      total,
+      totalPages: Math.max(1, Math.ceil(total / q.limit)),
+    },
   };
 }
 
