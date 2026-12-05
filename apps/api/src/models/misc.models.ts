@@ -277,3 +277,33 @@ const propertyViewDaySchema = new Schema(
 propertyViewDaySchema.index({ property: 1, day: 1 }, { unique: true });
 propertyViewDaySchema.index({ owner: 1, day: 1 });
 export const PropertyViewDay = model('PropertyViewDay', propertyViewDaySchema);
+
+/* ---------------- Server error log (500s, crashes, failed jobs) ---------------- */
+const errorLogSchema = new Schema(
+  {
+    fingerprint: { type: String, required: true },
+    source: {
+      type: String,
+      enum: ['request', 'rejection', 'exception', 'job'],
+      default: 'request',
+    },
+    status: { type: Number, default: 500 },
+    message: { type: String, maxlength: 1000 },
+    stack: { type: String, maxlength: 8000 },
+    method: { type: String, maxlength: 10 },
+    path: { type: String, maxlength: 300 },
+    userId: { type: String },
+    ip: { type: String, maxlength: 64 },
+    requestId: { type: String, maxlength: 80 },
+    count: { type: Number, default: 1 },
+    firstSeen: { type: Date, default: Date.now },
+    lastSeen: { type: Date, default: Date.now },
+    resolved: { type: Boolean, default: false },
+  },
+  { timestamps: false },
+);
+errorLogSchema.index({ fingerprint: 1, resolved: 1 });
+errorLogSchema.index({ lastSeen: -1 });
+// Auto-delete after 90 days.
+errorLogSchema.index({ lastSeen: 1 }, { expireAfterSeconds: 90 * 24 * 3600 });
+export const ErrorLog = model('ErrorLog', errorLogSchema);
