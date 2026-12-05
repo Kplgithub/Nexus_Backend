@@ -4,6 +4,7 @@ import { ZodError } from 'zod';
 import { MulterError } from 'multer';
 import { AppError, validationError } from '../lib/errors.js';
 import { logger } from '../lib/logger.js';
+import { recordError } from '../services/error-log.service.js';
 
 export function notFoundHandler(req: Request, res: Response) {
   res.status(404).json({
@@ -41,9 +42,10 @@ export function errorHandler(err: unknown, req: Request, res: Response, _next: N
     error = new AppError(500, 'INTERNAL_ERROR', 'Something went wrong. Please try again.');
   }
 
-  if (error.status >= 500)
+  if (error.status >= 500) {
     logger.error({ err, path: req.path, method: req.method }, 'Unhandled error');
-  else logger.debug({ code: error.code, path: req.path }, error.message);
+    void recordError(err, 'request', req, error.status);
+  } else logger.debug({ code: error.code, path: req.path }, error.message);
 
   // Never leak stack traces or driver messages.
   res.status(error.status).json({

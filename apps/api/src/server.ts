@@ -2,6 +2,7 @@ import { createApp } from './app.js';
 import { connectDb, disconnectDb } from './db.js';
 import { env } from './config/env.js';
 import { logger } from './lib/logger.js';
+import { recordError } from './services/error-log.service.js';
 import { closeRedis, withLock } from './lib/redis.js';
 import { expireFeatured } from './services/featured.service.js';
 import { ensureDefaultPlan, sendPlanReminders, syncPlanPerks } from './services/billing.service.js';
@@ -26,9 +27,18 @@ async function main() {
   // Only one server process runs the sweep at a time (a Redis lock), so adding processes never doubles reminders.
   const sweep = () => {
     void withLock('sweep', 540, async () => {
-      void expireFeatured().catch((err) => logger.warn({ err }, 'expire sweep'));
-      void sendPlanReminders().catch((err) => logger.warn({ err }, 'plan reminders'));
-      void syncPlanPerks().catch((err) => logger.warn({ err }, 'plan perks'));
+      void expireFeatured().catch((err) => {
+          logger.warn({ err }, 'expire sweep');
+          void recordError(err, 'job');
+        });
+      void sendPlanReminders().catch((err) => {
+          logger.warn({ err }, 'plan reminders');
+          void recordError(err, 'job');
+        });
+      void syncPlanPerks().catch((err) => {
+          logger.warn({ err }, 'plan perks');
+          void recordError(err, 'job');
+        });
     });
   };
   sweep();
@@ -53,7 +63,14 @@ async function main() {
   };
   process.on('SIGTERM', () => shutdown('SIGTERM'));
   process.on('SIGINT', () => shutdown('SIGINT'));
-  process.on('unhandledRejection', (err) => logger.error({ err }, 'Unhandled rejection'));
+  process.on('unhandledRejection', (err) => {
+    logger.error({ err }, 'Unhandled rejection');
+    void recordError(err, 'rejection');
+  });
+  process.on('uncaughtException', (err) => {
+    logger.fatal({ err }, 'Uncaught exception');
+    void recordError(err, 'exception').finally(() => process.exit(1));
+  });
 }
 
 main().catch((err) => {

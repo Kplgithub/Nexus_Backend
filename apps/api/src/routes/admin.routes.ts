@@ -73,6 +73,7 @@ import { getSettings, sectionCounts, updateSettings } from '../services/settings
 import { getDashboard } from '../services/dashboard.service.js';
 import { storeImage } from '../services/upload.service.js';
 import { audit } from '../services/support.service.js';
+import * as errorLog from '../services/error-log.service.js';
 import * as adminUsers from '../services/admin-users.service.js';
 import * as projects from '../services/project.service.js';
 import * as reports from '../services/report.service.js';
@@ -196,6 +197,41 @@ adminRouter.post('/team/:id/password', requireRole('admin'), async (req, res) =>
 adminRouter.get('/activity', requireRole('admin'), async (req, res) => {
   const { items, meta } = await team.listActivity(parseQuery(activityQuerySchema, req));
   ok(res, items, meta);
+});
+
+/* ---------------- Server errors ---------------- */
+
+adminRouter.get('/errors', requireRole('admin'), async (req, res) => {
+  const q = parseQuery(
+    z.object({
+      page: z.coerce.number().int().min(1).default(1),
+      limit: z.coerce.number().int().min(1).max(100).default(25),
+      resolved: z.enum(['true', 'false']).optional(),
+      source: z.enum(['request', 'rejection', 'exception', 'job']).optional(),
+      search: z.string().max(100).optional(),
+    }),
+    req,
+  );
+  const { items, meta, open } = await errorLog.listErrors({
+    ...q,
+    resolved: q.resolved === undefined ? undefined : q.resolved === 'true',
+  });
+  ok(res, { items, open }, meta);
+});
+
+adminRouter.patch('/errors/:id', requireRole('admin'), async (req, res) => {
+  const { resolved } = parseBody(z.object({ resolved: z.boolean() }), req);
+  ok(res, await errorLog.setResolved(String(req.params.id), resolved));
+});
+
+adminRouter.delete('/errors/:id', requireRole('admin'), async (req, res) => {
+  await errorLog.removeError(String(req.params.id));
+  ok(res, { deleted: true });
+});
+
+adminRouter.delete('/errors', requireRole('admin'), async (_req, res) => {
+  const r = await errorLog.clearResolved();
+  ok(res, { deleted: r.deletedCount });
 });
 
 /* ---------------- What visitors search for ---------------- */
