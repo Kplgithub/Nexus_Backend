@@ -279,20 +279,24 @@ meRouter.post('/contact/:id', limiters.userWrite, async (req, res) => {
 /* ---------------- Paid plans ---------------- */
 
 meRouter.get('/plans', async (req, res) => {
-  const [plans, subscription, payments, usage] = await Promise.all([
-    billing.listPlans(true, req.user!.role),
-    billing.activeSubscription(req.user!.id),
-    billing.myPayments(req.user!.id),
-    billing.usageFor(req.user!.id, req.user!.role),
-  ]);
+  // Everything at once, so the page waits for the slowest lookup, not the sum of them.
+  const [plans, { subscription, usage }, payments, autopay, offer, featureAddons] =
+    await Promise.all([
+      billing.listPlans(true, req.user!.role),
+      billing.planState(req.user!.id, req.user!.role),
+      billing.myPayments(req.user!.id),
+      billing.myAutopay(req.user!.id),
+      billing.planOfferFor(req.user!.id),
+      billing.featureAddons(),
+    ]);
   ok(res, {
     plans,
     subscription,
-    autopay: await billing.myAutopay(req.user!.id),
-    offer: await billing.planOfferFor(req.user!.id),
+    autopay,
+    offer,
     payments,
     usage,
-    featureAddons: await billing.featureAddons(),
+    featureAddons,
     onlineEnabled: razorpayEnabled,
   });
 });

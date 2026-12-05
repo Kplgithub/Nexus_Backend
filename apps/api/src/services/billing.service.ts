@@ -584,19 +584,13 @@ async function currentPlanPayment(userId: string) {
     .lean<PaymentLean>();
 }
 
+const subscriptionOf = (p: PaymentLean | null): MySubscription =>
+  p
+    ? { plan: planRef(p), startsAt: p.startsAt!.toISOString(), endsAt: p.endsAt!.toISOString() }
+    : null;
+
 export async function activeSubscription(userId: string): Promise<MySubscription> {
-  const now = new Date();
-  const p = await Payment.findOne({
-    ...PLAN_ONLY,
-    user: userId,
-    status: 'paid',
-    startsAt: { $lte: now },
-    endsAt: { $gt: now },
-  })
-    .sort({ endsAt: -1 })
-    .lean<PaymentLean>();
-  if (!p) return null;
-  return { plan: planRef(p), startsAt: p.startsAt!.toISOString(), endsAt: p.endsAt!.toISOString() };
+  return subscriptionOf(await currentPlanPayment(userId));
 }
 
 /** Statuses that hold a plan slot: listings that are live or waiting for review. */
@@ -655,11 +649,19 @@ export async function claimListingSlot(userId: string, role: UserRole, exceptId?
  * the plan limit; without one, the free listings posted so far out of the free total.
  */
 async function listingSlots(userId: string, role: UserRole) {
-  const pay = await currentPlanPayment(userId);
+  const [pay, freePlan] = await Promise.all([currentPlanPayment(userId), freePlanFor(role)]);
+  return listingSlotsFrom(userId, role, pay, freePlan);
+}
+
+async function listingSlotsFrom(
+  userId: string,
+  role: UserRole,
+  pay: PaymentLean | null,
+  freePlan: FreePlan,
+) {
   if (pay) {
     return { used: await activeListingCount(userId), limit: pay.planSnapshot.listingLimit };
   }
-  const freePlan = await freePlanFor(role);
   if (freePlan) return { used: await activeListingCount(userId), limit: freePlan.listingLimit };
   const u = await User.findById(userId).select('freePostsUsed').lean();
   const limit = LISTING_LIMITS[role];
@@ -798,8 +800,14 @@ export async function releaseAwaitingListings(userId: string) {
 const monthStart = (now = new Date()) => new Date(now.getFullYear(), now.getMonth(), 1);
 
 /** How many leads with contact details the owner may see in the current period, and since when. */
+type FreePlan = Awaited<ReturnType<typeof freePlanFor>>;
+
 async function leadAllowance(userId: string, role: UserRole) {
-  const sub = await activeSubscription(userId);
+  const [sub, freePlan] = await Promise.all([activeSubscription(userId), freePlanFor(role)]);
+  return leadAllowanceFrom(sub, freePlan, role);
+}
+
+function leadAllowanceFrom(sub: MySubscription, freePlan: FreePlan, role: UserRole) {
   if (sub) {
     return {
       limit: sub.plan.leadLimit > 0 ? sub.plan.leadLimit : null,
@@ -807,7 +815,6 @@ async function leadAllowance(userId: string, role: UserRole) {
       sub,
     };
   }
-  const freePlan = await freePlanFor(role);
   if (freePlan)
     return {
       limit: (freePlan.leadLimit ?? 0) > 0 ? freePlan.leadLimit! : null,
@@ -833,10 +840,23 @@ export async function shouldLockLead(ownerId: Types.ObjectId | string) {
 }
 
 export async function usageFor(userId: string, role: UserRole): Promise<PlanUsage> {
+  return (await planState(userId, role)).usage;
+}
+
+/**
+ * The plan running now and what the user has used of it, in two database round trips
+ * (the plan lookups together, then the counts together) instead of one after another.
+ */
+export async function planState(
+  userId: string,
+  role: UserRole,
+): Promise<{ subscription: MySubscription; usage: PlanUsage }> {
   const uid = new Types.ObjectId(userId);
-  const { limit: leadLimit, since, sub } = await leadAllowance(userId, role);
+  const [pay, freePlan] = await Promise.all([currentPlanPayment(userId), freePlanFor(role)]);
+  const sub = subscriptionOf(pay);
+  const { limit: leadLimit, since } = leadAllowanceFrom(sub, freePlan, role);
   const [slots, leadsUsed, locked, awaiting] = await Promise.all([
-    listingSlots(userId, role),
+    listingSlotsFrom(userId, role, pay, freePlan),
     Enquiry.countDocuments({
       listingOwner: uid,
       status: { $ne: 'spam' },
@@ -847,10 +867,13 @@ export async function usageFor(userId: string, role: UserRole): Promise<PlanUsag
     Property.countDocuments({ postedBy: uid, awaitingPlan: true, status: 'draft' }),
   ]);
   return {
-    listings: slots,
-    leads: { used: leadsUsed, limit: leadLimit, locked, periodStart: since.toISOString() },
-    awaitingPlan: awaiting,
-    premium: Boolean(sub),
+    subscription: sub,
+    usage: {
+      listings: slots,
+      leads: { used: leadsUsed, limit: leadLimit, locked, periodStart: since.toISOString() },
+      awaitingPlan: awaiting,
+      premium: Boolean(sub),
+    },
   };
 }
 
@@ -1029,7 +1052,11 @@ export async function createFeatureCheckout(
   ]);
   if (!user) throw notFound('Account not found');
   const snap = featureSnapshot(addon.label, addon.days);
-  const order = await razorpayOrder(addon.price, String(user._id), { propertyId });
+  // The order and the saved-card customer together (two Razorpay calls, no waiting in line).
+  const [order, customerId] = await Promise.all([
+    razorpayOrder(addon.price, String(user._id), { propertyId }),
+    customerOrNull(user),
+  ]);
   await Payment.create({
     user: user._id,
     kind: 'featured',
@@ -1047,7 +1074,7 @@ export async function createFeatureCheckout(
     currency: 'INR',
     planName: snap.name,
     prefill: { name: user.name, email: user.email, contact: user.phone },
-    customerId: await customerOrNull(user),
+    customerId,
   };
 }
 
@@ -1155,7 +1182,11 @@ export async function createCheckout(userId: string, planId: string): Promise<Ch
   if (!plan || !plan.roles.includes(user.role)) throw notFound('Plan not found');
   if (plan.price <= 0) throw badRequest('This plan is free and already on for you');
 
-  const order = await razorpayOrder(plan.price, String(user._id), { planId: String(plan._id) });
+  // The order and the saved-card customer together (two Razorpay calls, no waiting in line).
+  const [order, customerId] = await Promise.all([
+    razorpayOrder(plan.price, String(user._id), { planId: String(plan._id) }),
+    customerOrNull(user),
+  ]);
   await Payment.create({
     user: user._id,
     plan: plan._id,
@@ -1171,7 +1202,7 @@ export async function createCheckout(userId: string, planId: string): Promise<Ch
     currency: 'INR',
     planName: plan.name,
     prefill: { name: user.name, email: user.email, contact: user.phone },
-    customerId: await customerOrNull(user),
+    customerId,
   };
 }
 
@@ -1366,12 +1397,15 @@ export async function createAutopayCheckout(
   if (!plan || !plan.roles.includes(user.role)) throw notFound('Plan not found');
   if (plan.price <= 0) throw badRequest('This plan is free and already on for you');
   if (plan.durationDays < 7) throw badRequest('Auto-renew is not available for this plan');
-  if (await Autopay.exists({ user: user._id, status: { $in: LIVE_AUTOPAY } }))
-    throw badRequest('Auto-renew is already on. Turn it off first to change the plan.');
-
-  const offer = offerForPlan(await planOfferFor(user._id), plan);
-  const customerId = await ensureCustomer(user);
-  const rzpPlanId = await ensureRazorpayPlan(plan);
+  // All at once: each of these is a trip to the database or to Razorpay.
+  const [running, userOffer, customerId, rzpPlanId] = await Promise.all([
+    Autopay.exists({ user: user._id, status: { $in: LIVE_AUTOPAY } }),
+    planOfferFor(user._id),
+    ensureCustomer(user),
+    ensureRazorpayPlan(plan),
+  ]);
+  if (running) throw badRequest('Auto-renew is already on. Turn it off first to change the plan.');
+  const offer = offerForPlan(userOffer, plan);
   const sub = await rzp<{ id: string }>('/subscriptions', {
     plan_id: rzpPlanId,
     customer_id: customerId,
