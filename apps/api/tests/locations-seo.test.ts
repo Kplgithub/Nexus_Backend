@@ -45,6 +45,8 @@ describe('buy and rent page copy', () => {
         'rent/jaipur',
         'buy/jaipur/vaishali-nagar',
         'rent/jaipur/vaishali-nagar',
+        'buy/jaipur/c-scheme',
+        'rent/jaipur/c-scheme',
       ].sort(),
     );
 
@@ -56,7 +58,7 @@ describe('buy and rent page copy', () => {
     expect(vn.rentSeo.h1).toContain('for Rent in Vaishali Nagar');
     // Other localities and the shared fields are untouched.
     expect(
-      c.localities.find((l: { slug: string }) => l.slug === 'c-scheme').buySeo,
+      c.localities.find((l: { slug: string }) => l.slug === 'malviya-nagar').buySeo,
     ).toBeUndefined();
     expect(vn.intro).toBe('Test intro');
 
